@@ -29,7 +29,7 @@ async function main(receipts: string[]) {
     if (!/^spark-\d{8}$/.test(render.batch) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(render.slug) ||
         render.file !== `${render.slug}.flac` ||
         typeof render.title !== "string" || !render.title.trim() || render.title.length > 100 ||
-        render.model !== "acestep-v15-xl-sft" || !Number.isFinite(render.duration) || render.duration < 60 || render.duration > 300) {
+        render.model !== "qwen3.8-flash-next" || !Number.isFinite(render.duration) || render.duration < 60 || render.duration > 300) {
       throw new Error(`Invalid Spark render receipt: ${receipt}`);
     }
 

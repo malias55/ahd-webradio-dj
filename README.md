@@ -36,7 +36,7 @@ Audio liegt dauerhaft in der bestehenden PostgreSQL-Datenbank. Der lokale MP3-Ca
 
 In der [Musikbibliothek](https://radio.doerrschuck.de/musik) sehen Mali und Ömer offene GX10-Titel unter **Zur Überprüfung ausstehend**. Beide können jeden Titel vorhören, ablehnen oder für die Playlist freigeben. Die Freigabe schaltet die automatische Rotation für diesen Titel ein.
 
-`scripts/radio-generate-spark-music.py` rendert auf dem GX10 mit ACE-Step 1.5 XL SFT und schreibt pro Titel einen FLAC-Master mit JSON-Beleg. Für die Webapp importiert `scripts/radio-import-spark-music.ts <render.json> [...]` die ausgewählten Belege als offene Titel. Wiederholte Importe erhalten bereits getroffene Entscheidungen.
+Auf dem GX10 komponiert Qwen die Stücke als MIDI-Partituren. FluidSynth rendert sie mit Akustiksamples aus dem MuseScore General SoundFont. Pro Titel bleiben ein FLAC-Master und der JSON-Beleg erhalten. `npx tsx scripts/radio-import-spark-music.ts <render.json> [...]` importiert ausgewählte Belege als offene Titel. Wiederholte Importe erhalten bereits getroffene Entscheidungen.
 
 ## Konfiguration im Hauptservice
 
