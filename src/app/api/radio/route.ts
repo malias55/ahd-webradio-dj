@@ -4,6 +4,7 @@ import { isAdmin, isAuthorized } from "@/lib/admin";
 import { prisma } from "@/lib/prisma";
 import { radioStatus } from "@/lib/radio/engine";
 import { upcomingNewsSlot, publicOrigin, stationTime, stationDayBounds, newsLanguage, weatherTrafficEnabled } from "@/lib/radio/config";
+import { PRIVATE_MUSIC_KINDS } from "@/lib/radio/music-review";
 import { normalizeAudio } from "@/lib/radio/store";
 import { randomUUID } from "node:crypto";
 import { presenterForSlot, servicePresenter, newsModelConfig, editorialConfigured } from "@/lib/radio/providers";
@@ -15,7 +16,7 @@ export async function GET(req: Request) {
   let range;
   try { range = stationDayBounds(day); } catch { return NextResponse.json({ error: "Ungültiges Datum" }, { status: 400 }); }
   const [assets, jobs, playbacks] = await Promise.all([
-    prisma.radioAsset.findMany({ where: { OR: [{ kind: { notIn: ["news", "news-main", "demo-part", "news-draft", "news-service", "news-voice"] } }, { kind: { in: ["news", "news-main"] }, createdAt: { gte: range.start, lt: range.end } }] }, orderBy: { createdAt: "desc" }, take: 150,
+    prisma.radioAsset.findMany({ where: { OR: [{ kind: { notIn: ["news", "news-main", "demo-part", "news-draft", "news-service", "news-voice", ...PRIVATE_MUSIC_KINDS] } }, { kind: { in: ["news", "news-main"] }, createdAt: { gte: range.start, lt: range.end } }] }, orderBy: { createdAt: "desc" }, take: 150,
       select: { id: true, kind: true, title: true, duration: true, slot: true, script: true, metadata: true, createdAt: true } }),
     prisma.radioJob.findMany({ where: { updatedAt: { gte: range.start, lt: range.end } }, orderBy: { updatedAt: "desc" }, take: 50, select: { key: true, status: true, error: true, attempts: true, updatedAt: true } }),
     prisma.radioPlayback.findMany({ where: { startedAt: { gte: range.start, lt: range.end } }, orderBy: { startedAt: "desc" }, take: 500 }),

@@ -3,8 +3,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Headphones, Music2, Play, Search, SkipForward, Snowflake, X } from "lucide-react";
-import type { MusicLibraryStatus, MusicLibraryTrack } from "@/lib/radio/music-library";
+import type { MusicLibraryStatus, MusicLibraryTrack, MusicReviewTrack } from "@/lib/radio/music-library";
 import { duration } from "@/lib/radio/format";
+
+function TrackPreview({ track, close, onError }: { track: MusicReviewTrack; close: () => void; onError: () => void }) {
+  return <div className="space-y-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-800">
+    <div className="flex items-center justify-between gap-2">
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">Vorschau nur auf diesem Gerät</p>
+      <button type="button" aria-label="Vorschau schließen" className="btn-ghost px-1 py-1" onClick={close}><X className="h-4 w-4" aria-hidden /></button>
+    </div>
+    <audio aria-label={`Vorschau: ${track.title}`} controls autoPlay preload="none" src={`/api/radio/assets/${encodeURIComponent(track.id)}`} className="w-full" onError={onError} />
+  </div>;
+}
 
 export default function MusicPage() {
   const [status, setStatus] = useState<MusicLibraryStatus | null>(null);
@@ -35,10 +45,13 @@ export default function MusicPage() {
     return () => { mounted.current = false; generation.current++; clearInterval(timer); };
   }, [reload]);
 
-  async function change(track: MusicLibraryTrack, action: "rotation" | "play" | "skip") {
+  function change(track: MusicLibraryTrack, action: "rotation" | "play" | "skip"): Promise<void>;
+  function change(track: MusicReviewTrack, action: "approve" | "reject"): Promise<void>;
+  async function change(track: MusicReviewTrack & { rotationEnabled?: boolean }, action: "rotation" | "play" | "skip" | "approve" | "reject") {
     if (busy.current) return;
     busy.current = true; generation.current++;
     setPending(track.id); setError(""); setMessage("");
+    const reviewing = action === "approve" || action === "reject";
     if (action !== "rotation") setPreview(null);
     try {
       const response = await fetch(`/api/radio/music/${encodeURIComponent(track.id)}`, {
@@ -49,7 +62,10 @@ export default function MusicPage() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Die Änderung konnte nicht gespeichert werden.");
       setConfirm(null);
-      setMessage(action === "play" ? `„${track.title}“ wird jetzt im Radio abgespielt.` : action === "skip" ? `„${track.title}“ wurde übersprungen. Die Automatik läuft weiter.` : `„${track.title}“: Automatik ${track.rotationEnabled ? "ausgeschaltet" : "eingeschaltet"}.`);
+      if (reviewing) {
+        setMessage(action === "approve" ? `„${track.title}“ wurde für die Playlist freigegeben.` : `„${track.title}“ wurde abgelehnt.`);
+        setStatus(previous => previous?.reviewTracks ? { ...previous, reviewTracks: previous.reviewTracks.filter(item => item.id !== track.id) } : previous);
+      } else setMessage(action === "play" ? `„${track.title}“ wird jetzt im Radio abgespielt.` : action === "skip" ? `„${track.title}“ wurde übersprungen. Die Automatik läuft weiter.` : `„${track.title}“: Automatik ${track.rotationEnabled ? "ausgeschaltet" : "eingeschaltet"}.`);
       if (action === "rotation") setStatus(previous => previous ? { ...previous, tracks: previous.tracks.map(item => item.id === track.id ? { ...item, rotationEnabled: body.rotationEnabled } : item) } : previous);
       await reload();
     } catch (e) {
@@ -58,6 +74,13 @@ export default function MusicPage() {
       await reload().catch(() => {});
     } finally { busy.current = false; setPending(null); }
   }
+
+  function togglePreview(id: string) {
+    setPreview(current => current === id ? null : id);
+    setError("");
+  }
+
+  const previewError = () => setError("Die Vorschau konnte nicht geladen werden. Bitte erneut versuchen.");
 
   if (!status) return <div className="card" role="status">{loadError || "Musikbibliothek laden …"}</div>;
   const active = status.tracks.filter(track => track.inRotation);
@@ -80,6 +103,30 @@ export default function MusicPage() {
       {!active.length && <p className="text-sm text-amber-700 dark:text-amber-300">Aktiviere mindestens einen Titel, damit die automatische Musikwiedergabe weiterlaufen kann.</p>}
     </section>
 
+    <div aria-live="polite">{message && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800 dark:bg-green-950 dark:text-green-200" role="status">{message}</p>}</div>
+    {(loadError || (error && !confirm)) && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200" role="alert">{loadError || error}</p>}
+
+    {status.reviewTracks && <section className="card space-y-4" aria-labelledby="music-review-heading">
+      <div className="space-y-1">
+        <h2 id="music-review-heading" className="font-semibold">Zur Überprüfung ausstehend <span className="ml-1 text-sm font-normal text-neutral-500 dark:text-neutral-400">({status.reviewTracks.length})</span></h2>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">{status.reviewTracks.length ? "Neue Titel vorhören und für die Playlist freigeben oder ablehnen." : "Alle neuen Titel wurden geprüft."}</p>
+      </div>
+      {status.reviewTracks.map(track => <article key={track.id} aria-label={track.title} className="space-y-3 border-t border-neutral-200 pt-4 dark:border-neutral-700">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="break-words font-medium">{track.title}</h3>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">{duration(track.duration)}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-outline" aria-expanded={preview === track.id} onClick={() => togglePreview(track.id)}><Headphones className="h-4 w-4" aria-hidden />{preview === track.id ? "Vorschau schließen" : "Vorhören"}</button>
+            <button type="button" className="btn-outline" disabled={!!pending} onClick={() => void change(track, "reject")}>Ablehnen</button>
+            <button type="button" className="btn-primary" disabled={!!pending} onClick={() => void change(track, "approve")}>Für Playlist freigeben</button>
+          </div>
+        </div>
+        {preview === track.id && <TrackPreview track={track} close={() => setPreview(null)} onError={previewError} />}
+      </article>)}
+    </section>}
+
     <div className="space-y-3">
       <label className="relative block"><span className="sr-only">Musiktitel suchen</span><Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-neutral-400" aria-hidden /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Musiktitel suchen …" className="input pl-10" /></label>
       <div className="flex flex-wrap gap-2" aria-label="Musik filtern">
@@ -88,9 +135,6 @@ export default function MusicPage() {
       <p className="text-xs text-neutral-500 dark:text-neutral-400">Ausgeschaltete Titel bleiben erhalten. Schaltest du den laufenden Titel aus, blendet er sanft aus und die Automatik wählt den nächsten. Wintertitel laufen automatisch nur von November bis Februar.</p>
       {!status.canManage && <p className="text-sm text-neutral-500 dark:text-neutral-400">Du kannst alle Titel vorhören. Die Radiosteuerung ist für Administratoren verfügbar.</p>}
     </div>
-
-    <div aria-live="polite">{message && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-800 dark:bg-green-950 dark:text-green-200" role="status">{message}</p>}</div>
-    {(loadError || (error && !confirm)) && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200" role="alert">{loadError || error}</p>}
 
     <div className="space-y-3">
       {!tracks.length && <p className="card text-sm text-neutral-500 dark:text-neutral-400">{status.tracks.length ? "Keine Titel für diese Suche oder Auswahl." : "Noch keine Musiktitel vorhanden."}</p>}
@@ -112,7 +156,7 @@ export default function MusicPage() {
             </button>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-outline" aria-expanded={preview === track.id} onClick={() => { setPreview(preview === track.id ? null : track.id); setError(""); }}><Headphones className="h-4 w-4" aria-hidden />{preview === track.id ? "Vorschau schließen" : "Vorhören"}</button>
+            <button type="button" className="btn-outline" aria-expanded={preview === track.id} onClick={() => togglePreview(track.id)}><Headphones className="h-4 w-4" aria-hidden />{preview === track.id ? "Vorschau schließen" : "Vorhören"}</button>
             {status.canManage && playing && <button type="button" className="btn-outline" disabled={!!pending || !!status.playNowBlockedReason} onClick={() => void change(track, "skip")}><SkipForward className="h-4 w-4" aria-hidden />Überspringen</button>}
             {status.canManage && !playing && <Popover.Root open={confirm === track.id} onOpenChange={open => { if (!pending) { setConfirm(open ? track.id : null); setError(""); } }}>
               <Popover.Trigger asChild><button type="button" className="btn-primary" disabled={!!pending || !!status.playNowBlockedReason} title={status.playNowBlockedReason || undefined}><Play className="h-4 w-4" aria-hidden />Jetzt abspielen</button></Popover.Trigger>
@@ -129,7 +173,7 @@ export default function MusicPage() {
               </Popover.Content></Popover.Portal>
             </Popover.Root>}
           </div>
-          {preview === track.id && <div className="space-y-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-800"><div className="flex items-center justify-between gap-2"><p className="text-xs text-neutral-500 dark:text-neutral-400">Vorschau nur auf diesem Gerät</p><button type="button" aria-label="Vorschau schließen" className="btn-ghost px-1 py-1" onClick={() => setPreview(null)}><X className="h-4 w-4" aria-hidden /></button></div><audio key={track.id} aria-label={`Vorschau: ${track.title}`} controls autoPlay preload="none" src={`/api/radio/assets/${track.id}`} className="w-full" onError={() => setError("Die Vorschau konnte nicht geladen werden. Bitte erneut versuchen.")} /></div>}
+          {preview === track.id && <TrackPreview track={track} close={() => setPreview(null)} onError={previewError} />}
         </article>;
       })}
     </div>

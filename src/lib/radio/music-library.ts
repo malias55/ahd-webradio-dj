@@ -5,7 +5,10 @@ export type MusicLibraryTrack = {
   rotationEnabled: boolean; inRotation: boolean; season: string;
   note: string | null; version: string | null;
 };
+export type MusicReviewTrack = Pick<MusicLibraryTrack, "id" | "title" | "duration">;
+
 export type MusicLibraryStatus = {
+  reviewTracks?: MusicReviewTrack[];
   tracks: MusicLibraryTrack[]; canManage: boolean;
   playing: { id: string; title: string; kind: string } | null;
   playNowBlockedReason: string | null;
