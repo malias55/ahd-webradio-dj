@@ -60,7 +60,7 @@ async function main(receipts: string[]) {
       throw new Error("A Spark track key already belongs to a different render.");
     }
     return rows;
-  });
+  }, { timeout: 60_000 });
   console.log(assets.map(({ id, title, kind, duration }) => ({ id, title, kind, duration })));
 }
 
