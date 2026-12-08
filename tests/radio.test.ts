@@ -334,3 +334,12 @@ test("news playback lowers only the musical opener cues", async () => {
   const filter = codec[codec.indexOf("-af") + 1];
   assert.equal(filter, `volume=6dB,volume=-${NEWS_OPENER_CUT_DB}dB:enable='between(t,3.400,9.000)',alimiter=limit=0.794328:level=false:latency=true`);
 });
+test("zone equalizer settings are clamped and recognise their preset", async () => {
+  const { normalizeEqualizer, equalizerFromPreset, isNeutralEqualizer } = await import("../src/lib/equalizer");
+  assert.deepEqual(normalizeEqualizer(null), { preset: "neutral", highpass: 0, bass: 0, lowMid: 0, mid: 0, treble: 0 });
+  assert.equal(normalizeEqualizer({ highpass: 150, bass: -18, lowMid: -6, mid: 1, treble: 2 }).preset, "bass-heavy-system");
+  const wild = normalizeEqualizer({ highpass: 130, bass: -99, lowMid: "x", mid: 40, treble: -3.4 });
+  assert.deepEqual(wild, { preset: "custom", highpass: 150, bass: -24, lowMid: 0, mid: 6, treble: -3 });
+  assert.equal(equalizerFromPreset("nope"), null);
+  assert.ok(isNeutralEqualizer(equalizerFromPreset("neutral")!));
+});

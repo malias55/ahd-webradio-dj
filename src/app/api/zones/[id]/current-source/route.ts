@@ -1,4 +1,5 @@
 import { nativeSourceInfo } from "@/lib/radio/config";
+import { normalizeEqualizer } from "@/lib/equalizer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { usesContinuousSpeaker, speakerStreamUrl } from "@/lib/speaker-stream-url";
@@ -33,6 +34,7 @@ export async function GET(req: Request, { params }: Ctx) {
       live: true,
       mode: "announce",
       volume: zone.volume,
+      equalizer: normalizeEqualizer(zone.equalizer),
     });
   }
 
@@ -47,6 +49,7 @@ export async function GET(req: Request, { params }: Ctx) {
       live: true,
       mode: "stream",
       volume: zone.volume,
+      equalizer: normalizeEqualizer(zone.equalizer),
     });
   }
 
@@ -59,5 +62,6 @@ export async function GET(req: Request, { params }: Ctx) {
     live: false,
     mode: null,
     volume: zone.volume,
+    equalizer: normalizeEqualizer(zone.equalizer),
   });
 }

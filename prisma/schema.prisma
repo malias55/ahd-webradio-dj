@@ -43,6 +43,8 @@ model Zone {
   defaultSource String   @default("radio") @map("default_source")
   streamUrl     String?  @map("stream_url")
   volume        Int      @default(80)
+  // Browser-speaker tone settings, see src/lib/equalizer.ts. Null = neutral.
+  equalizer     Json?
   devices       Device[]
   createdAt     DateTime @default(now()) @map("created_at")
 

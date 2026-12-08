@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSpeakerMode, stopSpeakerMode, activeSpeakerVolume, activeSpeakerPlaybackStatus, resumeSpeakerPlayback, setSpeakerLowBass, speakerLowBass } from '../src/lib/speakerMode';
+import { startSpeakerMode, stopSpeakerMode, activeSpeakerVolume, activeSpeakerPlaybackStatus, resumeSpeakerPlayback, speakerEqualizerState, previewSpeakerEqualizer } from '../src/lib/speakerMode';
 
 class AudioWithoutVolume extends EventTarget {
   static instances: AudioWithoutVolume[] = [];
@@ -29,10 +29,10 @@ class GainContext {
   destination={}; gain={gain:{value:1},connect:()=>{}};
   sources: {disconnects:number; connect:()=>void; disconnect:()=>void}[]=[];
   constructor() { GainContext.instances.push(this); }
-  currentTime=0; filters: {type:string; frequency:{value:number}; gain:{value:number; setTargetAtTime:(v:number)=>void}; connect:()=>void}[]=[];
+  currentTime=0; filters: {type:string; frequency:{value:number; setTargetAtTime:(v:number)=>void}; Q:{value:number}; gain:{value:number; setTargetAtTime:(v:number)=>void}; connect:()=>void}[]=[];
   createGain() { return this.gain; }
   createBiquadFilter() {
-    const filter={type:'',frequency:{value:0},gain:{value:0,setTargetAtTime:(v:number)=>{filter.gain.value=v;}},connect:()=>{}};
+    const filter={type:'',frequency:{value:0,setTargetAtTime:(v:number)=>{filter.frequency.value=v;}},Q:{value:1},gain:{value:0,setTargetAtTime:(v:number)=>{filter.gain.value=v;}},connect:()=>{}};
     this.filters.push(filter);return filter;
   }
   createMediaElementSource() {
@@ -131,20 +131,25 @@ test('Android/native volume uses no AudioContext, survives news switches and acc
  VolumeEvents.instances[0].send('showroom',0);assert.equal(audio.volume,0);
 });
 
-test('low-bass mode reroutes native-volume playback in place and keeps the zone volume',async()=>{
- Object.defineProperty(globalThis,'document',{configurable:true,writable:true,value:{createElement:()=>({volume:1})}});
- try {
-  await startSpeakerMode('showroom');
-  const audio=AudioWithoutVolume.instances[0];
-  assert.equal(GainContext.instances.length,0,'native volume needs no audio graph');
-  setSpeakerLowBass(true);
-  const context=GainContext.instances[0];
-  assert.equal(speakerLowBass(),true);
-  assert.equal(context.sources.length,1);assert.equal(context.filters[0].type,'lowshelf');
-  assert.ok(context.filters[0].gain.value<=-10,'bass is clearly reduced');
-  assert.equal(context.gain.gain.value,.8);
-  assert.equal(audio.pauses,0);assert.equal(audio.loads,0,'the running stream is not reconnected');
-  setSpeakerLowBass(false);
-  assert.equal(context.filters[0].gain.value,0);assert.equal(context.sources.length,1);
- } finally { setSpeakerLowBass(false); }
+test('a zone equalizer reroutes native-volume playback in place and follows server changes',async()=>{
+ Object.defineProperty(globalThis,'document',{configurable:true,writable:true,value:{createElement:()=>({volume:1}),addEventListener(){},removeEventListener(){}}});
+ const eq=(values:Record<string,number>)=>Response.json({url:'/radio.mp3',volume:80,live:false,equalizer:values});
+ reply=async()=>eq({highpass:150,bass:-18,lowMid:-6,mid:1,treble:2});
+ await startSpeakerMode('showroom');await flush();
+ const audio=AudioWithoutVolume.instances[0],context=GainContext.instances[0];
+ assert.ok(context,'a non-neutral equalizer creates the audio graph');
+ assert.equal(speakerEqualizerState(),'active');
+ assert.equal(context.sources.length,1);
+ const [hp1,hp2,bass]=context.filters;
+ assert.equal(hp1.type,'highpass');assert.equal(hp2.frequency.value,150);assert.equal(bass.type,'lowshelf');assert.equal(bass.gain.value,-18);
+ assert.equal(context.gain.gain.value,.8);assert.equal(audio.volume,1);
+ assert.equal(audio.pauses,0);assert.equal(audio.loads,0,'the running stream is not reconnected');
+ previewSpeakerEqualizer('showroom',{highpass:0,bass:0,lowMid:0,mid:0,treble:0});
+ assert.equal(bass.gain.value,0);assert.equal(hp1.frequency.value,10);assert.equal(context.sources.length,1);
+});
+
+test('a neutral equalizer keeps native playback without an audio graph',async()=>{
+ Object.defineProperty(globalThis,'document',{configurable:true,writable:true,value:{createElement:()=>({volume:1}),addEventListener(){},removeEventListener(){}}});
+ await startSpeakerMode('showroom');await flush();
+ assert.equal(GainContext.instances.length,0);assert.equal(speakerEqualizerState(),'off');
 });

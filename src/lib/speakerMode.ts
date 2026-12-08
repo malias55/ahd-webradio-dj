@@ -1,6 +1,7 @@
 "use client";
 
 import { SyncedSpeakerPlayer, syncedPlaybackSupported } from "./speaker-sync-player";
+import { EQUALIZER_BANDS, NEUTRAL_EQUALIZER, isNeutralEqualizer, normalizeEqualizer, type Equalizer } from "./equalizer";
 
 const POLL_MS = 2000;
 const STATUS_TIMEOUT_MS = 5000;
@@ -9,10 +10,6 @@ const SELECTION_KEY = "ahd:speaker-zone:v1";
 const TRIM_KEY = "ahd:speaker-trim-ms:v1";
 const TIME_URL = "/api/speaker-time";
 const RELOADED_KEY = "ahd:reloaded-for-build:v1";
-const LOW_BASS_KEY = "ahd:speaker-low-bass:v1";
-// A strong low shelf for bass-heavy sound systems fed by a phone.
-const LOW_BASS_HZ = 250;
-const LOW_BASS_DB = -14;
 
 type SourceCheckStatus = "connecting" | "waiting" | "off-air" | "source-unavailable";
 export type SpeakerPlaybackStatus = SourceCheckStatus | "idle" | "playing" | "buffering" | "reconnecting" | "blocked" | "paused" | "unauthorized";
@@ -27,7 +24,7 @@ type SourceSelection = {
   live: boolean;
   volume: number;
 };
-type ResolvedSource = SourceSelection & { build?: string; radioPaused: boolean };
+type ResolvedSource = SourceSelection & { build?: string; radioPaused: boolean; equalizer: Equalizer };
 type State = SourceSelection & { zoneId: string; sourceCheck: SourceCheckStatus };
 
 const audioElements = new Map<string, HTMLAudioElement>();
@@ -36,12 +33,13 @@ const audioCleanup = new Map<string, () => void>();
 const mediaSources = new Map<string, MediaElementAudioSourceNode>();
 let gainContext: AudioContext | null = null;
 let speakerGain: GainNode | null = null;
-let bassFilter: BiquadFilterNode | null = null;
-let lowBass = readLowBass();
-
-function readLowBass() {
-  try { return globalThis.localStorage?.getItem(LOW_BASS_KEY) === "1"; } catch { return false; }
-}
+// Zone equalizer: highpass ×2 → bass → low mids → mids → treble → gain.
+let eqFilters: BiquadFilterNode[] = [];
+let equalizer: Equalizer = { ...NEUTRAL_EQUALIZER };
+// A context created without a user gesture stays suspended. It is only used
+// once it runs; until then the stream keeps playing natively without EQ.
+let pendingContext: AudioContext | null = null;
+let gestureCleanup: (() => void) | null = null;
 let volumeEvents: EventSource | null = null;
 let pushedVolume = false, volumeRevision = 0;
 let userPaused = false;
@@ -68,7 +66,7 @@ function notify() {
   }
   // Watchdogs call this every few seconds. Only wake the interface when
   // something it displays has actually changed.
-  const next = JSON.stringify([state?.zoneId, state?.live, state?.volume, state?.sources.length, activeSpeakerPlaybackStatus(), audible]);
+  const next = JSON.stringify([state?.zoneId, state?.live, state?.volume, state?.sources.length, activeSpeakerPlaybackStatus(), audible, speakerEqualizerState()]);
   if (next === snapshot) return;
   snapshot = next;
   for (const fn of listeners) fn();
@@ -86,79 +84,152 @@ function setAudioVolume(volume: number) {
   if (synced) synced.el.volume = syncedSource ? 1 : level;
 }
 
+function audioContextClass() {
+  return globalThis.AudioContext || (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
+
+// Builds gain plus filter chain on a context. Filters are optional: volume
+// control must keep working on browsers without BiquadFilterNode.
+function buildGraph(context: AudioContext) {
+  const gain = context.createGain();
+  gain.gain.value = (state?.volume ?? 80) / 100;
+  gain.connect(context.destination);
+  let filters: BiquadFilterNode[] = [];
+  try {
+    const highpass = [context.createBiquadFilter(), context.createBiquadFilter()];
+    for (const filter of highpass) { filter.type = "highpass"; filter.Q.value = Math.SQRT1_2; }
+    const bands = EQUALIZER_BANDS.map(band => {
+      const filter = context.createBiquadFilter();
+      filter.type = band.type;
+      filter.frequency.value = band.frequency;
+      if (band.type === "peaking") filter.Q.value = 1;
+      return filter;
+    });
+    filters = [...highpass, ...bands];
+    filters.reduce((previous, next) => { previous.connect(next); return next; });
+    filters[filters.length - 1].connect(gain);
+  } catch { filters = []; }
+  gainContext = context; speakerGain = gain; eqFilters = filters;
+  setEqualizerParams(true);
+  context.onstatechange = notify;
+}
+
+function setEqualizerParams(immediate = false) {
+  if (!gainContext || eqFilters.length < 6) return;
+  const now = gainContext.currentTime;
+  const set = (param: AudioParam, value: number) => { if (immediate) param.value = value; else param.setTargetAtTime(value, now, 0.05); };
+  // 10 Hz is inaudible: the low cut is effectively off.
+  for (const filter of eqFilters.slice(0, 2)) set(filter.frequency, equalizer.highpass || 10);
+  EQUALIZER_BANDS.forEach((band, index) => set(eqFilters[index + 2].gain, equalizer[band.key]));
+}
+
+function graphInput(): AudioNode | null { return eqFilters[0] ?? speakerGain; }
+
 function prepareVolumeControl() {
   // Android/Chrome supports native volume. Keep its media element on the native
   // playback path, including lock-screen audio focus and background playback.
   // Only browsers that ignore element volume (notably iOS) need a GainNode.
-  // Low-bass mode needs the Web Audio graph on every browser.
+  // A non-neutral zone equalizer adds the graph later (applyEqualizer).
   if (typeof document === "undefined" || gainContext) return;
-  if (!lowBass) {
-    try {
-      const probe = document.createElement("audio");
-      probe.volume = 0.5;
-      if (probe.volume === 0.5) return;
-    } catch { return; }
-  }
-  const Context = globalThis.AudioContext || (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!Context) return;
   try {
-    gainContext = new Context();
-    speakerGain = gainContext.createGain();
-    speakerGain.gain.value = (state?.volume ?? 80) / 100;
-    speakerGain.connect(gainContext.destination);
-    try {
-      const filter = gainContext.createBiquadFilter();
-      filter.type = "lowshelf";
-      filter.frequency.value = LOW_BASS_HZ;
-      filter.gain.value = lowBass ? LOW_BASS_DB : 0;
-      filter.connect(speakerGain);
-      bassFilter = filter;
-    } catch { bassFilter = null; /* Volume control still works without tone shaping. */ }
-    gainContext.onstatechange = notify;
+    const probe = document.createElement("audio");
+    probe.volume = 0.5;
+    if (probe.volume === 0.5) return;
+  } catch { return; }
+  const Context = audioContextClass();
+  if (!Context) return;
+  let context: AudioContext | null = null;
+  try {
+    context = new Context();
+    buildGraph(context);
     // Start inside the click gesture, before fetching a source. iOS does not
     // support programmatic media-element volume; GainNode controls it instead.
-    void gainContext.resume().catch(notify);
-  } catch { speakerGain = null; bassFilter = null; if (gainContext) void gainContext.close().catch(() => {}); gainContext = null; }
+    void context.resume().catch(notify);
+  } catch { speakerGain = null; eqFilters = []; gainContext = null; if (context) void context.close().catch(() => {}); }
 }
 
 function routeThroughGraph(key: string, el: HTMLAudioElement) {
-  if (!gainContext || !speakerGain || mediaSources.has(key)) return;
+  const input = graphInput();
+  if (!gainContext || !input || mediaSources.has(key)) return;
   try {
     const source = gainContext.createMediaElementSource(el);
-    source.connect(bassFilter ?? speakerGain);
+    source.connect(input);
     mediaSources.set(key, source);
     el.volume = 1;
   } catch { /* Retain media-element volume on unsupported browsers. */ }
 }
 
 function routeSyncedThroughGraph() {
-  if (!synced || syncedSource || !gainContext || !speakerGain) return;
+  const input = graphInput();
+  if (!synced || syncedSource || !gainContext || !input) return;
   try {
     const source = gainContext.createMediaElementSource(synced.el);
-    source.connect(bassFilter ?? speakerGain);
+    source.connect(input);
     syncedSource = source;
     synced.el.volume = 1;
   } catch { syncedSource = null; }
 }
 
-export function speakerLowBass() { return lowBass; }
+function clearPendingContext() {
+  gestureCleanup?.(); gestureCleanup = null;
+  const context = pendingContext;
+  pendingContext = null;
+  if (context) { context.onstatechange = null; void context.close().catch(() => {}); }
+}
 
-// Called from a click, so a newly created AudioContext may start immediately.
-// Already playing elements are rerouted in place without reconnecting the stream.
-export function setSpeakerLowBass(enabled: boolean) {
-  lowBass = enabled;
-  try { localStorage.setItem(LOW_BASS_KEY, enabled ? "1" : "0"); } catch { /* Applies to this page only. */ }
-  if (state && enabled && !gainContext) {
-    prepareVolumeControl();
-    for (const [key, el] of audioElements) routeThroughGraph(key, el);
-    routeSyncedThroughGraph();
-    setAudioVolume(state.volume);
-  }
-  if (bassFilter && gainContext) {
-    if (gainContext.state !== "running" && !userPaused) void gainContext.resume().catch(notify);
-    bassFilter.gain.setTargetAtTime(enabled ? LOW_BASS_DB : 0, gainContext.currentTime, 0.05);
-  }
+// Moves already playing elements into a running context in place: the stream
+// is not reconnected, only its output path changes.
+function adoptRunningContext(context: AudioContext) {
+  if (pendingContext !== context || context.state !== "running" || !state) return;
+  gestureCleanup?.(); gestureCleanup = null;
+  pendingContext = null;
+  buildGraph(context);
+  for (const [key, el] of audioElements) routeThroughGraph(key, el);
+  routeSyncedThroughGraph();
+  setAudioVolume(state.volume);
   notify();
+}
+
+function enableEqualizerGraph() {
+  if (gainContext || pendingContext || typeof document === "undefined") return;
+  const Context = audioContextClass();
+  if (!Context) return;
+  let context: AudioContext;
+  try { context = new Context(); } catch { return; }
+  pendingContext = context;
+  context.onstatechange = () => adoptRunningContext(context);
+  const tryStart = () => { void context.resume().then(() => adoptRunningContext(context), () => {}); };
+  // Browsers only start audio after a tap; any tap on the page is enough.
+  const events = ["pointerdown", "keydown", "touchend"] as const;
+  for (const name of events) document.addEventListener(name, tryStart, { capture: true });
+  gestureCleanup = () => { for (const name of events) document.removeEventListener(name, tryStart, { capture: true }); };
+  if (context.state === "running") adoptRunningContext(context);
+  else tryStart();
+  notify();
+}
+
+function applyEqualizer(next: Equalizer) {
+  equalizer = next;
+  if (gainContext) {
+    setEqualizerParams();
+    // iOS graphs exist from the start, but may still lack filters (old browsers).
+  } else if (!isNeutralEqualizer(next)) enableEqualizerGraph();
+  else clearPendingContext();
+  notify();
+}
+
+export type SpeakerEqualizerState = "off" | "active" | "needs-tap" | "unsupported";
+export function speakerEqualizerState(): SpeakerEqualizerState {
+  if (!state || isNeutralEqualizer(equalizer)) return "off";
+  if (pendingContext) return "needs-tap";
+  if (gainContext && eqFilters.length) return "active";
+  return audioContextClass() ? "needs-tap" : "unsupported";
+}
+
+// The control page applies its own change immediately on this device instead
+// of waiting for the next poll.
+export function previewSpeakerEqualizer(zoneId: string, next: unknown) {
+  if (state?.zoneId === zoneId) applyEqualizer(normalizeEqualizer(next));
 }
 
 function watchVolume(session: State) {
@@ -201,7 +272,7 @@ async function resolveSource(zoneId: string): Promise<ResolvedSource | null> {
         : data.url
           ? [{ url: data.url }]
           : [];
-    return { sources, continuous, upstreamStatus: ["waiting", "buffering", "reconnecting"].includes(data.speakerStatus) ? data.speakerStatus : undefined, live: data.live ?? false, volume: vol, build: typeof data.build === "string" ? data.build : undefined, radioPaused: data.radioPaused === true };
+    return { sources, continuous, upstreamStatus: ["waiting", "buffering", "reconnecting"].includes(data.speakerStatus) ? data.speakerStatus : undefined, live: data.live ?? false, volume: vol, build: typeof data.build === "string" ? data.build : undefined, radioPaused: data.radioPaused === true, equalizer: normalizeEqualizer(data.equalizer) };
   } catch { return null; }
   finally {
     clearTimeout(timeout);
@@ -250,6 +321,7 @@ function applyState(session: State, next: ResolvedSource | null) {
   }
   const { volume: nextVol } = next;
   session.sourceCheck = next.radioPaused ? "off-air" : "waiting";
+  if (JSON.stringify(next.equalizer) !== JSON.stringify(equalizer)) applyEqualizer(next.equalizer);
   session.sources = next.sources;
   session.continuous = next.continuous;
   session.upstreamStatus = next.upstreamStatus;
@@ -479,7 +551,9 @@ export function suspendSpeakerMode() {
   for (const key of new Set([...audioElements.keys(), ...retryTimers.keys()])) removeAudio(key);
   releaseSynced();
   const context = gainContext;
-  gainContext = null; speakerGain = null; bassFilter = null;
+  gainContext = null; speakerGain = null; eqFilters = [];
+  equalizer = { ...NEUTRAL_EQUALIZER };
+  clearPendingContext();
   if (context) { context.onstatechange = null; void context.close().catch(() => {}); }
   notify();
 }

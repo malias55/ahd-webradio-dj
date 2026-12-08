@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioLines, Headphones, Megaphone, MonitorPlay, Square, Volume2 } from "lucide-react";
+import { Headphones, Megaphone, MonitorPlay, Square, Volume2 } from "lucide-react";
 import type { Zone, Device } from "@/types";
 import { ZoneNewsControls } from "@/components/ZoneNewsControls";
+import { ZoneEqualizer } from "@/components/ZoneEqualizer";
 import { sendZoneCommand } from "@/lib/apiClient";
 import {
   ANNOUNCE_MAX_MS,
@@ -27,8 +28,6 @@ import {
   startSpeakerMode,
   stopSpeakerMode,
   subscribeSpeaker,
-  speakerLowBass,
-  setSpeakerLowBass,
   resumeSpeakerPlayback,
   type SpeakerPlaybackStatus,
 } from "@/lib/speakerMode";
@@ -300,12 +299,6 @@ function ZoneCard(props: {
   const { zone, liveHere, liveMode, anyLive, globalAnnounce, speakerActive, speakerElsewhere, speakerLive, speakerStatus, isAdmin, myEmail } = props;
   const [volume, setVolume] = useState(zone.volume);
   useEffect(() => { setVolume(zone.volume); }, [zone.volume]);
-  const [lowBass, setLowBass] = useState(false);
-  useEffect(() => {
-    const sync = () => setLowBass(speakerLowBass());
-    sync();
-    return subscribeSpeaker(sync);
-  }, []);
   const speakerMessage = {
     idle: "",
     waiting: "Warte auf Quelle… Sobald ein Live-Stream oder der native Stream verfügbar ist, wird er abgespielt.",
@@ -438,15 +431,6 @@ function ZoneCard(props: {
             <Volume2 className="h-4 w-4" aria-hidden /> {speakerStatus === "paused" ? "Wiedergabe fortsetzen" : "Ton freigeben"}
           </button>
         )}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={lowBass}
-          onClick={() => setSpeakerLowBass(!lowBass)}
-          className={`${lowBass ? "btn-primary" : "btn-outline"} mt-2 w-full`}
-        >
-          <AudioLines className="h-4 w-4" aria-hidden /> {lowBass ? "Bass reduziert" : "Bass reduzieren"}
-        </button>
         <p className="mt-1.5 text-xs text-neutral-500" role="status">
           {speakerActive
             ? speakerMessage
@@ -454,6 +438,8 @@ function ZoneCard(props: {
         </p>
         {speakerActive && <SpeakerSyncInfo />}
       </div>
+
+      <ZoneEqualizer zone={zone} speakerActive={speakerActive} />
 
       <p className="text-xs text-neutral-500">
         Wenn kein Live-Signal aktiv ist, läuft automatisch der native Stream aus den Zonen-Einstellungen.

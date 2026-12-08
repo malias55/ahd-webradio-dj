@@ -35,6 +35,7 @@ import { speakerTime } from "./src/lib/speaker-stream";
 import { usesContinuousSpeaker, speakerStreamUrl } from "./src/lib/speaker-stream-url";
 import { nativeSource, nativeSourceInfo, isOnAir, RADIO_STREAM_PATH, publicOrigin } from "./src/lib/radio/config";
 import { attachRadio, startRadio, stopRadio } from "./src/lib/radio/engine";
+import { normalizeEqualizer } from "./src/lib/equalizer";
 import { pushConfigForZone } from "./src/lib/serverActions";
 import { attachZoneNews, manualZoneSource, stopAllZoneNews } from "./src/lib/radio/zone-news";
 
@@ -167,6 +168,7 @@ async function handleCurrentSource(req: IncomingMessage, res: ServerResponse) {
     body.speakerDiagnostics = speakerDiagnosticsForZone(zoneId);
   }
   body.build = APP_BUILD;
+  body.equalizer = normalizeEqualizer(zone.equalizer);
   res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" }).end(JSON.stringify(body));
 }
 

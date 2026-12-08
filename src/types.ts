@@ -4,6 +4,7 @@ export type Zone = {
   defaultSource: "radio" | "silent" | "custom_url" | string;
   streamUrl: string | null;
   volume: number;
+  equalizer?: unknown;
   devices?: Device[];
   liveBroadcast?: boolean;
   manualNews?: { id: string; language: "tr" | "de" } | null;
