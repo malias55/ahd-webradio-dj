@@ -28,7 +28,7 @@ export async function POST(request: Request, { params }: Context) {
   });
   const edition = editions.find(asset => familyAssetAllowed(asset) && (data.language === "tr" || weatherTrafficEnabled() || (asset.metadata as { weatherTrafficPaused?: boolean } | null)?.weatherTrafficPaused === true));
   if (!edition) return failure("Für heute liegt noch keine Ausgabe in dieser Sprache vor.", 404);
-  const session = startZoneNews(id, data.language, await assetFile(edition.id), ["radio", "azuracast"].includes(zone.defaultSource), () => pushConfigForZone(id));
+  const session = startZoneNews(id, data.language, await assetFile(edition.id), ["radio", "azuracast"].includes(zone.defaultSource), () => pushConfigForZone(id), edition.metadata);
   if (!session) return failure("In dieser Zone läuft bereits eine Wiedergabe.", 409);
   return NextResponse.json(session, { status: 201 });
 }

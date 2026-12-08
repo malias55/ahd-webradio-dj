@@ -100,6 +100,23 @@ test("HTTP, JSON and network status failures preserve a healthy audio connection
   assert.equal(FakeAudio.instances.length, 1); assert.equal(audio.volume, 0.35);
 });
 
+test("a scheduled pause and a failed source check show distinct statuses and recover", async () => {
+  reply = async () => new Response(null, { status: 503 });
+  await startSpeakerMode("showroom");
+  assert.equal(activeSpeakerPlaybackStatus(), "source-unavailable");
+
+  reply = async () => Response.json({ url: null, radioPaused: true });
+  await advance(2000);
+  assert.equal(activeSpeakerPlaybackStatus(), "off-air");
+  assert.equal(FakeAudio.instances.length, 0);
+
+  reply = async () => source();
+  await advance(2000);
+  FakeAudio.instances[0].dispatchEvent(new Event("playing"));
+  assert.equal(activeSpeakerPlaybackStatus(), "playing");
+  assert.equal(activeSpeakerZone(), "showroom");
+});
+
 test("an explicit empty source stops playback and cancels reconnects", async () => {
   await startSpeakerMode("showroom");
   const audio = FakeAudio.instances[0];

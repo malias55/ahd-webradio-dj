@@ -102,11 +102,17 @@ export function publicOrigin() {
     (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${process.env.PORT || 3000}`)).replace(/\/$/, "");
 }
 
-export function nativeSource(zone: { defaultSource: string; streamUrl: string | null }, origin = publicOrigin(), date = new Date()): string | null {
-  if (zone.defaultSource === "silent") return null;
+type ZoneSource = { defaultSource: string; streamUrl: string | null };
+
+export function nativeSourceInfo(zone: ZoneSource, origin = publicOrigin(), date = new Date()) {
   // Old zone rows move to the built-in station without ever contacting the retired backend.
   if (zone.defaultSource === "radio" || zone.defaultSource === "azuracast") {
-    return isOnAir(date) ? `${origin}${RADIO_STREAM_PATH}` : null;
+    const onAir = isOnAir(date);
+    return { url: onAir ? `${origin}${RADIO_STREAM_PATH}` : null, radioPaused: !onAir && radioEnabled() };
   }
-  return zone.defaultSource === "custom_url" ? zone.streamUrl : null;
+  return { url: zone.defaultSource === "custom_url" ? zone.streamUrl : null, radioPaused: false };
+}
+
+export function nativeSource(zone: ZoneSource, origin = publicOrigin(), date = new Date()): string | null {
+  return nativeSourceInfo(zone, origin, date).url;
 }

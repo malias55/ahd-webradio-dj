@@ -1,4 +1,4 @@
-import { nativeSource } from "@/lib/radio/config";
+import { nativeSourceInfo } from "@/lib/radio/config";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { usesContinuousSpeaker, speakerStreamUrl } from "@/lib/speaker-stream-url";
@@ -54,7 +54,7 @@ export async function GET(req: Request, { params }: Ctx) {
     zoneId: id,
     zoneName: zone.name,
     speakerUrl,
-    url: nativeSource(zone, origin),
+    ...nativeSourceInfo(zone, origin),
     sources: [],
     live: false,
     mode: null,

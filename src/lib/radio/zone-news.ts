@@ -5,7 +5,7 @@ import type { ServerResponse } from "node:http";
 import { currentMode } from "../broadcast";
 import { isOnAir, RADIO_STREAM_PATH } from "./config";
 import { attachRadio, hasRadioMusic } from "./engine";
-import { NEWS_PLAYBACK_CODEC } from "./playback-level";
+import { newsPlaybackCodec } from "./playback-level";
 
 type Language = "tr" | "de";
 type Session = {
@@ -91,7 +91,7 @@ function returnToSource(zoneId: string, session: Session) {
   }
 }
 
-export function startZoneNews(zoneId: string, language: Language, file: string, returnToRadio: boolean, onChange: Session["onChange"]) {
+export function startZoneNews(zoneId: string, language: Language, file: string, returnToRadio: boolean, onChange: Session["onChange"], metadata: unknown = null) {
   if (currentMode(zoneId) || manualNewsStatus(zoneId)) return null;
   const previous = sessions.get(zoneId);
   const session: Session = { token: randomUUID(), language, phase: "news", clients: new Set(), returnToRadio, onChange };
@@ -99,7 +99,7 @@ export function startZoneNews(zoneId: string, language: Language, file: string, 
   if (previous) dispose(previous, true);
   // Allow the browser and assigned devices to connect before the first note.
   session.timer = setTimeout(() => {
-    pipe(zoneId, session, [...realtime(), "-i", file, ...NEWS_PLAYBACK_CODEC], () => {
+    pipe(zoneId, session, [...realtime(), "-i", file, ...newsPlaybackCodec(metadata)], () => {
       session.phase = "returning";
       pipe(zoneId, session, silence(), () => returnToSource(zoneId, session));
     });

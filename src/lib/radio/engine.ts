@@ -9,7 +9,7 @@ import { presenterForSlot, editorialConfigured } from "./providers";
 import { prepareNews, bulletinForSlot, isBulletinRepeat, usesSlotUpdates, NEWS_REFRESH_LEAD_MS, GERMAN_NEWS_VERSION } from "./news";
 import { stationIdAsset, IMAGING_VERSION } from "./imaging";
 import { trackPlayback } from "./audit";
-import { NEWS_PLAYBACK_CODEC, musicFilter } from "./playback-level";
+import { newsPlaybackCodec, musicFilter } from "./playback-level";
 import { isMusicTrack, musicInRotation, musicRotationEnabled, musicSeason, buildMusicQueue } from "./music-policy";
 import { MUSIC_FADE_SECONDS, musicPlayBlockedReason } from "./music-controls";
 
@@ -89,10 +89,15 @@ async function play(item: Item | null, options: PlayOptions = {}) {
   const { scheduledFor, transition } = options;
   stopTrack();
   const revision = state.revision;
-  const file = item ? await assetFile(item.id) : null;
+  const [file, newsMetadata] = await Promise.all([
+    item ? assetFile(item.id) : null,
+    item?.kind === "news"
+      ? prisma.radioAsset.findUnique({ where: { id: item.id }, select: { metadata: true } }).then(asset => asset?.metadata ?? null, () => null)
+      : null,
+  ]);
   if (revision !== state.revision || !isOnAir() || state.shutdown) return;
   const fadeIn = item?.kind === "music" && state.fadeInNextMusic;
-  const codec = item?.kind === "news" ? NEWS_PLAYBACK_CODEC
+  const codec = item?.kind === "news" ? newsPlaybackCodec(newsMetadata)
     : item?.kind === "music" ? ["-af", musicFilter(fadeIn ? `afade=t=in:d=${FADE_SECONDS}:curve=hsin` : undefined), ...ENCODE_MP3]
     : ["-c:a", "copy"];
   const input = options.input ?? (file ? [...realtime(), "-i", file, ...codec] : silenceInput(10));

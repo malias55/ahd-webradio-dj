@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { startSpeakerMode, stopSpeakerMode, activeSpeakerVolume, activeSpeakerPlaybackStatus, resumeSpeakerPlayback } from '../src/lib/speakerMode';
+import { startSpeakerMode, stopSpeakerMode, activeSpeakerVolume, activeSpeakerPlaybackStatus, resumeSpeakerPlayback, setSpeakerLowBass, speakerLowBass } from '../src/lib/speakerMode';
 
 class AudioWithoutVolume extends EventTarget {
   static instances: AudioWithoutVolume[] = [];
@@ -29,7 +29,12 @@ class GainContext {
   destination={}; gain={gain:{value:1},connect:()=>{}};
   sources: {disconnects:number; connect:()=>void; disconnect:()=>void}[]=[];
   constructor() { GainContext.instances.push(this); }
+  currentTime=0; filters: {type:string; frequency:{value:number}; gain:{value:number; setTargetAtTime:(v:number)=>void}; connect:()=>void}[]=[];
   createGain() { return this.gain; }
+  createBiquadFilter() {
+    const filter={type:'',frequency:{value:0},gain:{value:0,setTargetAtTime:(v:number)=>{filter.gain.value=v;}},connect:()=>{}};
+    this.filters.push(filter);return filter;
+  }
   createMediaElementSource() {
     const source={disconnects:0,connect:()=>{},disconnect:()=>{source.disconnects++;}};
     this.sources.push(source);return source;
@@ -124,4 +129,22 @@ test('Android/native volume uses no AudioContext, survives news switches and acc
  reply=async()=>response();t.mock.timers.tick(2000);await flush();
  assert.equal(audio.src,'/radio.mp3');assert.equal(AudioWithoutVolume.instances.length,1);
  VolumeEvents.instances[0].send('showroom',0);assert.equal(audio.volume,0);
+});
+
+test('low-bass mode reroutes native-volume playback in place and keeps the zone volume',async()=>{
+ Object.defineProperty(globalThis,'document',{configurable:true,writable:true,value:{createElement:()=>({volume:1})}});
+ try {
+  await startSpeakerMode('showroom');
+  const audio=AudioWithoutVolume.instances[0];
+  assert.equal(GainContext.instances.length,0,'native volume needs no audio graph');
+  setSpeakerLowBass(true);
+  const context=GainContext.instances[0];
+  assert.equal(speakerLowBass(),true);
+  assert.equal(context.sources.length,1);assert.equal(context.filters[0].type,'lowshelf');
+  assert.ok(context.filters[0].gain.value<=-10,'bass is clearly reduced');
+  assert.equal(context.gain.gain.value,.8);
+  assert.equal(audio.pauses,0);assert.equal(audio.loads,0,'the running stream is not reconnected');
+  setSpeakerLowBass(false);
+  assert.equal(context.filters[0].gain.value,0);assert.equal(context.sources.length,1);
+ } finally { setSpeakerLowBass(false); }
 });

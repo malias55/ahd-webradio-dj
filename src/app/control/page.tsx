@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Headphones, Megaphone, MonitorPlay, Square, Volume2 } from "lucide-react";
+import { AudioLines, Headphones, Megaphone, MonitorPlay, Square, Volume2 } from "lucide-react";
 import type { Zone, Device } from "@/types";
 import { ZoneNewsControls } from "@/components/ZoneNewsControls";
 import { sendZoneCommand } from "@/lib/apiClient";
@@ -27,6 +27,8 @@ import {
   startSpeakerMode,
   stopSpeakerMode,
   subscribeSpeaker,
+  speakerLowBass,
+  setSpeakerLowBass,
   resumeSpeakerPlayback,
   type SpeakerPlaybackStatus,
 } from "@/lib/speakerMode";
@@ -298,9 +300,17 @@ function ZoneCard(props: {
   const { zone, liveHere, liveMode, anyLive, globalAnnounce, speakerActive, speakerElsewhere, speakerLive, speakerStatus, isAdmin, myEmail } = props;
   const [volume, setVolume] = useState(zone.volume);
   useEffect(() => { setVolume(zone.volume); }, [zone.volume]);
+  const [lowBass, setLowBass] = useState(false);
+  useEffect(() => {
+    const sync = () => setLowBass(speakerLowBass());
+    sync();
+    return subscribeSpeaker(sync);
+  }, []);
   const speakerMessage = {
     idle: "",
     waiting: "Warte auf Quelle… Sobald ein Live-Stream oder der native Stream verfügbar ist, wird er abgespielt.",
+    "off-air": "Geplante Sendepause. Musik 07:00–21:00 Uhr, Hatim 22:00–04:00 Uhr. Der Lautsprecher-Modus bleibt aktiv und verbindet sich zu Sendebeginn.",
+    "source-unavailable": "Die Wiedergabequelle konnte gerade nicht abgefragt werden. Die Abfrage wird automatisch wiederholt.",
     connecting: "Verbinde mit dem Stream…",
     buffering: "Audiopuffer wird gefüllt. Bei einem Verbindungsabbruch startet die Wiedergabe automatisch neu…",
     reconnecting: "Verbindung unterbrochen. Der Stream wird automatisch neu verbunden…",
@@ -428,6 +438,15 @@ function ZoneCard(props: {
             <Volume2 className="h-4 w-4" aria-hidden /> {speakerStatus === "paused" ? "Wiedergabe fortsetzen" : "Ton freigeben"}
           </button>
         )}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={lowBass}
+          onClick={() => setSpeakerLowBass(!lowBass)}
+          className={`${lowBass ? "btn-primary" : "btn-outline"} mt-2 w-full`}
+        >
+          <AudioLines className="h-4 w-4" aria-hidden /> {lowBass ? "Bass reduziert" : "Bass reduzieren"}
+        </button>
         <p className="mt-1.5 text-xs text-neutral-500" role="status">
           {speakerActive
             ? speakerMessage

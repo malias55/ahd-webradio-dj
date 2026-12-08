@@ -9,13 +9,17 @@ const SELECTION_KEY = "ahd:speaker-zone:v1";
 const TRIM_KEY = "ahd:speaker-trim-ms:v1";
 const TIME_URL = "/api/speaker-time";
 const RELOADED_KEY = "ahd:reloaded-for-build:v1";
+const LOW_BASS_KEY = "ahd:speaker-low-bass:v1";
+// A strong low shelf for bass-heavy sound systems fed by a phone.
+const LOW_BASS_HZ = 250;
+const LOW_BASS_DB = -14;
 
-export type SpeakerPlaybackStatus = "waiting" | "connecting" | "idle" | "playing" | "buffering" | "reconnecting" | "blocked" | "paused" | "unauthorized";
+type SourceCheckStatus = "connecting" | "waiting" | "off-air" | "source-unavailable";
+export type SpeakerPlaybackStatus = SourceCheckStatus | "idle" | "playing" | "buffering" | "reconnecting" | "blocked" | "paused" | "unauthorized";
 
 type Source = { url: string; relayId?: string; kind?: string };
 
-type State = {
-  zoneId: string;
+type SourceSelection = {
   sources: Source[];
   // The zone uses the server-routed stream that every device plays in step.
   continuous: boolean;
@@ -23,7 +27,8 @@ type State = {
   live: boolean;
   volume: number;
 };
-type ResolvedSource = Omit<State, "zoneId"> & { build?: string };
+type ResolvedSource = SourceSelection & { build?: string; radioPaused: boolean };
+type State = SourceSelection & { zoneId: string; sourceCheck: SourceCheckStatus };
 
 const audioElements = new Map<string, HTMLAudioElement>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -31,6 +36,12 @@ const audioCleanup = new Map<string, () => void>();
 const mediaSources = new Map<string, MediaElementAudioSourceNode>();
 let gainContext: AudioContext | null = null;
 let speakerGain: GainNode | null = null;
+let bassFilter: BiquadFilterNode | null = null;
+let lowBass = readLowBass();
+
+function readLowBass() {
+  try { return globalThis.localStorage?.getItem(LOW_BASS_KEY) === "1"; } catch { return false; }
+}
 let volumeEvents: EventSource | null = null;
 let pushedVolume = false, volumeRevision = 0;
 let userPaused = false;
@@ -79,12 +90,15 @@ function prepareVolumeControl() {
   // Android/Chrome supports native volume. Keep its media element on the native
   // playback path, including lock-screen audio focus and background playback.
   // Only browsers that ignore element volume (notably iOS) need a GainNode.
-  if (typeof document === "undefined") return;
-  try {
-    const probe = document.createElement("audio");
-    probe.volume = 0.5;
-    if (probe.volume === 0.5) return;
-  } catch { return; }
+  // Low-bass mode needs the Web Audio graph on every browser.
+  if (typeof document === "undefined" || gainContext) return;
+  if (!lowBass) {
+    try {
+      const probe = document.createElement("audio");
+      probe.volume = 0.5;
+      if (probe.volume === 0.5) return;
+    } catch { return; }
+  }
   const Context = globalThis.AudioContext || (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Context) return;
   try {
@@ -92,11 +106,59 @@ function prepareVolumeControl() {
     speakerGain = gainContext.createGain();
     speakerGain.gain.value = (state?.volume ?? 80) / 100;
     speakerGain.connect(gainContext.destination);
+    try {
+      const filter = gainContext.createBiquadFilter();
+      filter.type = "lowshelf";
+      filter.frequency.value = LOW_BASS_HZ;
+      filter.gain.value = lowBass ? LOW_BASS_DB : 0;
+      filter.connect(speakerGain);
+      bassFilter = filter;
+    } catch { bassFilter = null; /* Volume control still works without tone shaping. */ }
     gainContext.onstatechange = notify;
     // Start inside the click gesture, before fetching a source. iOS does not
     // support programmatic media-element volume; GainNode controls it instead.
     void gainContext.resume().catch(notify);
-  } catch { speakerGain = null; if (gainContext) void gainContext.close().catch(() => {}); gainContext = null; }
+  } catch { speakerGain = null; bassFilter = null; if (gainContext) void gainContext.close().catch(() => {}); gainContext = null; }
+}
+
+function routeThroughGraph(key: string, el: HTMLAudioElement) {
+  if (!gainContext || !speakerGain || mediaSources.has(key)) return;
+  try {
+    const source = gainContext.createMediaElementSource(el);
+    source.connect(bassFilter ?? speakerGain);
+    mediaSources.set(key, source);
+    el.volume = 1;
+  } catch { /* Retain media-element volume on unsupported browsers. */ }
+}
+
+function routeSyncedThroughGraph() {
+  if (!synced || syncedSource || !gainContext || !speakerGain) return;
+  try {
+    const source = gainContext.createMediaElementSource(synced.el);
+    source.connect(bassFilter ?? speakerGain);
+    syncedSource = source;
+    synced.el.volume = 1;
+  } catch { syncedSource = null; }
+}
+
+export function speakerLowBass() { return lowBass; }
+
+// Called from a click, so a newly created AudioContext may start immediately.
+// Already playing elements are rerouted in place without reconnecting the stream.
+export function setSpeakerLowBass(enabled: boolean) {
+  lowBass = enabled;
+  try { localStorage.setItem(LOW_BASS_KEY, enabled ? "1" : "0"); } catch { /* Applies to this page only. */ }
+  if (state && enabled && !gainContext) {
+    prepareVolumeControl();
+    for (const [key, el] of audioElements) routeThroughGraph(key, el);
+    routeSyncedThroughGraph();
+    setAudioVolume(state.volume);
+  }
+  if (bassFilter && gainContext) {
+    if (gainContext.state !== "running" && !userPaused) void gainContext.resume().catch(notify);
+    bassFilter.gain.setTargetAtTime(enabled ? LOW_BASS_DB : 0, gainContext.currentTime, 0.05);
+  }
+  notify();
 }
 
 function watchVolume(session: State) {
@@ -139,7 +201,7 @@ async function resolveSource(zoneId: string): Promise<ResolvedSource | null> {
         : data.url
           ? [{ url: data.url }]
           : [];
-    return { sources, continuous, upstreamStatus: ["waiting", "buffering", "reconnecting"].includes(data.speakerStatus) ? data.speakerStatus : undefined, live: data.live ?? false, volume: vol, build: typeof data.build === "string" ? data.build : undefined };
+    return { sources, continuous, upstreamStatus: ["waiting", "buffering", "reconnecting"].includes(data.speakerStatus) ? data.speakerStatus : undefined, live: data.live ?? false, volume: vol, build: typeof data.build === "string" ? data.build : undefined, radioPaused: data.radioPaused === true };
   } catch { return null; }
   finally {
     clearTimeout(timeout);
@@ -178,8 +240,16 @@ function releaseSynced() {
 function applyState(session: State, next: ResolvedSource | null) {
   // A failed status request is not an explicit instruction to stop the stream.
   // Session identity also rejects late responses after stop/restart of a zone.
-  if (state !== session || !next) return;
+  if (state !== session) return;
+  if (!next) {
+    if (!session.sources.length && session.sourceCheck !== "source-unavailable") {
+      session.sourceCheck = "source-unavailable";
+      notify();
+    }
+    return;
+  }
   const { volume: nextVol } = next;
+  session.sourceCheck = next.radioPaused ? "off-air" : "waiting";
   session.sources = next.sources;
   session.continuous = next.continuous;
   session.upstreamStatus = next.upstreamStatus;
@@ -197,9 +267,7 @@ function applyState(session: State, next: ResolvedSource | null) {
   else if (!synced) {
     const player = new SyncedSpeakerPlayer(next.sources[0].url, TIME_URL, notify, speakerTrimMs());
     synced = player;
-    if (gainContext && speakerGain) {
-      try { syncedSource = gainContext.createMediaElementSource(player.el); syncedSource.connect(speakerGain); } catch { syncedSource = null; }
-    }
+    routeSyncedThroughGraph();
     if (userPaused) player.pause();
     player.start();
   }
@@ -227,14 +295,7 @@ function applyState(session: State, next: ResolvedSource | null) {
       el.volume = Math.max(0, Math.min(1, nextVol / 100));
       el.src = src.url;
       if (retained?.source) mediaSources.set(key, retained.source);
-      else if (gainContext && speakerGain) {
-        try {
-          const source = gainContext.createMediaElementSource(el);
-          source.connect(speakerGain);
-          mediaSources.set(key, source);
-          el.volume = 1;
-        } catch { /* Retain media-element volume on unsupported browsers. */ }
-      }
+      else routeThroughGraph(key, el);
       const retry = () => {
         if (userPaused || state !== session || audioElements.get(key) !== el || retryTimers.has(key)) return;
         const progress = playback.get(key);
@@ -378,7 +439,7 @@ export async function startSpeakerMode(zoneId: string) {
   if (state?.zoneId === zoneId) return;
   suspendSpeakerMode();
   try { sessionStorage.setItem(SELECTION_KEY, zoneId); } catch { /* Storage can be disabled. */ }
-  const session: State = { zoneId, sources: [], continuous: false, live: false, volume: 80 };
+  const session: State = { zoneId, sources: [], continuous: false, live: false, volume: 80, sourceCheck: "connecting" };
   state = session;
   userPaused = false;
   setupMediaSession();
@@ -418,7 +479,7 @@ export function suspendSpeakerMode() {
   for (const key of new Set([...audioElements.keys(), ...retryTimers.keys()])) removeAudio(key);
   releaseSynced();
   const context = gainContext;
-  gainContext = null; speakerGain = null;
+  gainContext = null; speakerGain = null; bassFilter = null;
   if (context) { context.onstatechange = null; void context.close().catch(() => {}); }
   notify();
 }
@@ -518,7 +579,7 @@ export function activeSpeakerHasSource() { return (state?.sources.length ?? 0) >
 export function activeSpeakerPlaybackStatus(): SpeakerPlaybackStatus {
   if (!state) return "idle";
   if (userPaused) return "paused";
-  if (!state.sources.length) return "waiting";
+  if (!state.sources.length) return state.sourceCheck;
   if (gainContext?.state === "suspended") return "blocked";
   if (synced) {
     const status = synced.status();

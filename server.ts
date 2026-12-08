@@ -33,7 +33,7 @@ import { handleSpeakerVolumeEvents } from "./src/lib/speaker-volume-events";
 import { handleSpeakerStream, stopSpeakerStreams, speakerStatusForZone, speakerDiagnosticsForZone } from "./src/lib/speaker-stream-server";
 import { speakerTime } from "./src/lib/speaker-stream";
 import { usesContinuousSpeaker, speakerStreamUrl } from "./src/lib/speaker-stream-url";
-import { nativeSource, isOnAir, RADIO_STREAM_PATH, publicOrigin } from "./src/lib/radio/config";
+import { nativeSource, nativeSourceInfo, isOnAir, RADIO_STREAM_PATH, publicOrigin } from "./src/lib/radio/config";
 import { attachRadio, startRadio, stopRadio } from "./src/lib/radio/engine";
 import { pushConfigForZone } from "./src/lib/serverActions";
 import { attachZoneNews, manualZoneSource, stopAllZoneNews } from "./src/lib/radio/zone-news";
@@ -158,7 +158,7 @@ async function handleCurrentSource(req: IncomingMessage, res: ServerResponse) {
   } else if (manual) {
     body = { zoneId, zoneName: zone.name, url: manual, sources: [], live: false, mode: null, volume: zone.volume };
   } else {
-    body = { zoneId, zoneName: zone.name, url: nativeSource(zone, origin), sources: [], live: false, mode: null, volume: zone.volume };
+    body = { zoneId, zoneName: zone.name, ...nativeSourceInfo(zone, origin), sources: [], live: false, mode: null, volume: zone.volume };
   }
 
   if (usesContinuousSpeaker(zone)) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isOnAir, upcomingNewsSlot, nativeSource, stationTime, isMusicHours, isNewsSlot, newsLanguage, stationDayBounds, stationHour, dailyNewsPlan, dueNewsEditions } from "../src/lib/radio/config";
+import { isOnAir, upcomingNewsSlot, nativeSource, nativeSourceInfo, stationTime, isMusicHours, isNewsSlot, newsLanguage, stationDayBounds, stationHour, dailyNewsPlan, dueNewsEditions } from "../src/lib/radio/config";
 import { parseFeed, validateStories, articleText, germanTopicAllowed, sourcesForProgramme } from "../src/lib/radio/news";
 import { authCookies, userForCookie } from "../src/lib/session";
 import { availableSpeechCredits, elevenLabsError, assertNewsCredits } from "../src/lib/radio/elevenlabs";
@@ -54,9 +54,13 @@ test("summer time and both DST transition days", () => {
 });
 test("legacy zones never contact the retired stream; silent zones stay silent", () => {
   const zone = { defaultSource: "azuracast", streamUrl: "https://retired.invalid/radio.mp3" };
-  assert.equal(nativeSource(zone, "https://radio.doerrschuck.de", new Date("2026-10-26T06:00:00Z")), "https://radio.doerrschuck.de/api/radio/stream");
+  const origin = "https://radio.doerrschuck.de";
+  const beforeMusic = new Date("2026-10-26T05:59:59Z");
+  const musicStart = new Date("2026-10-26T06:00:00Z");
+  assert.deepEqual(nativeSourceInfo(zone, origin, beforeMusic), { url: null, radioPaused: true });
+  assert.deepEqual(nativeSourceInfo(zone, origin, musicStart), { url: `${origin}/api/radio/stream`, radioPaused: false });
   assert.equal(nativeSource(zone, "https://radio.doerrschuck.de", new Date("2026-10-26T20:07:00Z")), null);
-  assert.equal(nativeSource({ ...zone, defaultSource: "silent" }), null);
+  assert.deepEqual(nativeSourceInfo({ ...zone, defaultSource: "silent" }, origin, beforeMusic), { url: null, radioPaused: false });
 });
 test("reject stale, future, undated and insecure feed items", () => {
   const item = (date: string, url = "https://news.example/story") => `<item><title>Hallo</title><description><![CDATA[<p>Ein guter Tag.</p>]]></description><link>${url}</link><pubDate>${date}</pubDate></item>`;
@@ -321,4 +325,12 @@ test("energetic closers begin after all speech, keep a clean gap and cannot be d
   assert.throws(() => newsOutroTimeline({ duration: result.duration, timeline: result.timeline }, 3));
   assert.throws(() => newsOutroTimeline(programme, Number.NaN));
   assert.throws(() => newsOutroTimeline({ duration: 2, timeline: programme.timeline }, 3));
+});
+test("news playback lowers only the musical opener cues", async () => {
+  const { newsPlaybackCodec, NEWS_PLAYBACK_CODEC, NEWS_OPENER_CUT_DB } = await import("../src/lib/radio/playback-level");
+  assert.deepEqual(newsPlaybackCodec(null), NEWS_PLAYBACK_CODEC);
+  assert.deepEqual(newsPlaybackCodec({ timeline: [{ kind: "story", start: 0, end: 4 }] }), NEWS_PLAYBACK_CODEC);
+  const codec = newsPlaybackCodec({ timeline: [{ kind: "invocation", start: 0, end: 3 }, { kind: "opener", start: 3.4, end: 9 }, { kind: "opener", start: -1, end: 2 }] });
+  const filter = codec[codec.indexOf("-af") + 1];
+  assert.equal(filter, `volume=6dB,volume=-${NEWS_OPENER_CUT_DB}dB:enable='between(t,3.400,9.000)',alimiter=limit=0.794328:level=false:latency=true`);
 });
