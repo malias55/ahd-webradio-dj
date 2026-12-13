@@ -46,7 +46,7 @@ export async function turkishInvocation() {
     if (await prisma.radioAsset.findUnique({ where: { key }, select: { id: true } })) return;
     const { normalizeAudio } = await import("./store");
     const audio = await normalizeAudio(await speech(TURKISH_OPENING, voice, "tr"), 20);
-    await prisma.radioAsset.create({ data: { key, kind: "invocation", title: "Türkçe açılış · Rahmân ve Rahîm", script: TURKISH_OPENING, ...audio,
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "invocation", title: "Türkçe açılış · Rahmân ve Rahîm", script: TURKISH_OPENING, ...audio,
       metadata: { language: "tr", voiceId: voice, openingVersion: TURKISH_OPENING_VERSION, aiGenerated: true, backgroundMusic: false } } });
   });
   return prisma.radioAsset.findUniqueOrThrow({ where: { key } });
@@ -66,7 +66,7 @@ export async function turkishStaticSpeech(role: "intro" | "outro", example = fal
     if (await prisma.radioAsset.findUnique({ where: { key }, select: { id: true } })) return;
     const { normalizeAudio } = await import("./store");
     const audio = await normalizeAudio(await speech(text, voice, "tr"));
-    await prisma.radioAsset.create({ data: { key, kind: "speech-static", title: `Autohaus Dörşuk · Türkçe ${role}`, script: text, ...audio,
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "speech-static", title: `Autohaus Dörşuk · Türkçe ${role}`, script: text, ...audio,
       metadata: { language: "tr", role, voiceId: voice, ttsModel: model, aiGenerated: true, backgroundMusic: false } } });
   });
   return prisma.radioAsset.findUniqueOrThrow({ where: { key } });
@@ -82,7 +82,7 @@ export async function germanIntroSpeech() {
     if (await prisma.radioAsset.findUnique({ where: { key } })) return;
     const { normalizeAudio } = await import("./store");
     const audio = await normalizeAudio(await speech(text, presenter.voiceId, "de"));
-    await prisma.radioAsset.create({ data: { key, kind: "speech-static", title: `Nachrichten · Begrüßung · ${presenter.name}`, script: text, ...audio,
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "speech-static", title: `Nachrichten · Begrüßung · ${presenter.name}`, script: text, ...audio,
       metadata: { language: "de", role: "intro", voiceId: presenter.voiceId, ttsModel: model, aiGenerated: true, backgroundMusic: false } } });
   });
   return prisma.radioAsset.findUniqueOrThrow({ where: { key } });
@@ -97,7 +97,7 @@ export async function serviceOutroSpeech(slot = new Date()) {
     if (usesSlotUpdates(slot)) await assertNewsCredits();
     const { normalizeAudio } = await import("./store");
     const audio = await normalizeAudio(await speech(GERMAN_SERVICE_OUTRO, presenter.voiceId, "de", "service", slot));
-    await prisma.radioAsset.create({ data: { key, kind: "speech-static", title: `Abschluss · ${presenter.name}`, script: GERMAN_SERVICE_OUTRO, ...audio,
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "speech-static", title: `Abschluss · ${presenter.name}`, script: GERMAN_SERVICE_OUTRO, ...audio,
       metadata: { language: "de", role: "outro", voiceId: presenter.voiceId, ttsModel: model, aiGenerated: true, backgroundMusic: false, delivery: settings } } });
   });
   return prisma.radioAsset.findUniqueOrThrow({ where: { key } });
@@ -286,7 +286,7 @@ async function newsSegmentSpeech(text: string, voiceId: string, language: "de" |
     if (usesSlotUpdates(edition)) await assertNewsCredits();
     const { normalizeAudio } = await import("./store");
     const audio = await normalizeAudio(await speech(spoken, voiceId, language, delivery, edition));
-    await prisma.radioAsset.create({ data: { key, kind: "news-voice", title: "Gespeicherter Nachrichten-Sprachabschnitt", script: spoken, ...audio, metadata: { voiceId, language, ttsModel: model, delivery, numberPronunciationVersion: NUMBER_PRONUNCIATION_VERSION } } });
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news-voice", title: "Gespeicherter Nachrichten-Sprachabschnitt", script: spoken, ...audio, metadata: { voiceId, language, ttsModel: model, delivery, numberPronunciationVersion: NUMBER_PRONUNCIATION_VERSION } } });
   });
   return Buffer.from((await prisma.radioAsset.findUniqueOrThrow({ where: { key }, select: { audio: true } })).audio);
 }
@@ -523,7 +523,7 @@ async function prepareSlotNews(slot: Date, edition: Date, now: Date, simulatedNo
       await assertNewsCredits();
       const draft = await approvedDraft(edition, draftKey);
       const rendered = await renderBulletin(edition, draft, false, true);
-      await prisma.radioAsset.create({ data: { key: mainKey, kind: "news-main", title: "Hauptnachrichten · Tagesausgabe", slot: edition, ...rendered } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key: mainKey, kind: "news-main", title: "Hauptnachrichten · Tagesausgabe", slot: edition, ...rendered } });
     });
     main = await prisma.radioAsset.findUnique({ where: { key: mainKey }, select: { id: true } });
   }
@@ -533,7 +533,7 @@ async function prepareSlotNews(slot: Date, edition: Date, now: Date, simulatedNo
     return withJob(key, async () => {
       if (await bulletinForSlot(slot)) return;
       const rendered = await renderGermanHourly(edition, await prisma.radioAsset.findUniqueOrThrow({ where: { id: mainId } }));
-      await prisma.radioAsset.create({ data: { key, kind: "news", title: "Nachrichten · Elias · ohne Wetter und Verkehr", slot: edition, ...rendered } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news", title: "Nachrichten · Elias · ohne Wetter und Verkehr", slot: edition, ...rendered } });
     });
   }
   if (!main || now >= slot || slot.getTime() - now.getTime() > NEWS_REFRESH_LEAD_MS) return !!main;
@@ -553,7 +553,7 @@ async function prepareSlotNews(slot: Date, edition: Date, now: Date, simulatedNo
     const rendered = language === "tr"
       ? await renderBulletin(slot, await approvedDraft(edition, draftKey), false, false, service as MarketReport)
       : await renderGermanHourly(slot, await prisma.radioAsset.findUniqueOrThrow({ where: { id: mainId } }), false, fetchedAt, service as Awaited<ReturnType<typeof collectHourlyService>>);
-    await prisma.radioAsset.create({ data: { key, kind: "news", title: language === "tr" ? "Türkçe Haberler · Seyfullah" : "Nachrichten · Elias & Susanne", slot, ...rendered } });
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news", title: language === "tr" ? "Türkçe Haberler · Seyfullah" : "Nachrichten · Elias & Susanne", slot, ...rendered } });
   });
 }
 
@@ -606,7 +606,7 @@ export async function prepareNews(slot: Date, simulatedNow?: Date) {
     if (language === "tr") {
       const content = (draft!.metadata as unknown as { content: EditorialContent }).content;
       const rendered = await renderBulletin(edition, content);
-      await prisma.radioAsset.create({ data: { key, kind: "news", title: "Türkçe Günlük Haberler · Seyfullah · 07/21 Uhr", slot: edition, ...rendered } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news", title: "Türkçe Günlük Haberler · Seyfullah · 07/21 Uhr", slot: edition, ...rendered } });
       return;
     }
     if (!main) {
@@ -623,7 +623,7 @@ export async function prepareNews(slot: Date, simulatedNow?: Date) {
     }
     const service = (savedService.metadata as unknown as { service: Awaited<ReturnType<typeof collectDailyService>> }).service;
     const rendered = await renderGermanHourly(edition, main, false, simulatedNow ?? new Date(), service);
-    await prisma.radioAsset.create({ data: { key, kind: "news", title: "KI-Tagesmagazin · Elias & Susanne · 08–20 Uhr", slot: edition, ...rendered } });
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news", title: "KI-Tagesmagazin · Elias & Susanne · 08–20 Uhr", slot: edition, ...rendered } });
   });
 }
 
@@ -638,7 +638,7 @@ export async function generateNewsExample(language: "de" | "tr") {
     if (language === "tr") {
       const content = await editorialContent(slot);
       const rendered = await renderBulletin(slot, content, true);
-      await prisma.radioAsset.create({ data: { key, kind: "demo", title: "Hörbeispiel · Türkçe 07:00 · Seyfullah", ...rendered } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "demo", title: "Hörbeispiel · Türkçe 07:00 · Seyfullah", ...rendered } });
     } else {
       const mainKey = `${key}:main`;
       let main = await prisma.radioAsset.findUnique({ where: { key: mainKey } });
@@ -648,7 +648,7 @@ export async function generateNewsExample(language: "de" | "tr") {
         main = await prisma.radioAsset.create({ data: { key: mainKey, kind: "demo-part", title: "Hörbeispiel · Hauptnachrichten · Elias", slot, ...rendered } });
       }
       const rendered = await renderGermanHourly(slot, main, true);
-      await prisma.radioAsset.create({ data: { key, kind: "demo", title: weatherTrafficEnabled() ? `Hörbeispiel · Elias + ${servicePresenter().name} · Mainz, Wetter und Verkehr` : "Hörbeispiel · Elias · ohne Wetter und Verkehr", ...rendered } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "demo", title: weatherTrafficEnabled() ? `Hörbeispiel · Elias + ${servicePresenter().name} · Mainz, Wetter und Verkehr` : "Hörbeispiel · Elias · ohne Wetter und Verkehr", ...rendered } });
     }
   });
   return prisma.radioAsset.findUniqueOrThrow({ where: { key } });

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm, mkdir, readdir } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, mkdir, readdir, rename, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prisma } from "../prisma";
@@ -54,13 +55,53 @@ async function normalize(input: Buffer, maxDuration: number, bitrate: string, mu
 }
 
 const cacheDir = join(tmpdir(), "ahd-radio-cache");
-export async function assetFile(id: string) {
-  await mkdir(cacheDir, { recursive: true });
+const pendingFiles = new Map<string, Promise<string>>();
+const chunkSize = 512 * 1024;
+
+// Radio audio is immutable per asset ID. Keep Prisma's binary/JSON conversions
+// bounded even for long, high bitrate tracks. PostgreSQL bytea offsets start at 1.
+export async function audioSize(id: string) {
+  const [asset] = await prisma.$queryRaw<{ size: number }[]>`SELECT octet_length(audio) AS size FROM radio_assets WHERE id = ${id}`;
+  if (!asset) throw new Error("Audio nicht gefunden");
+  return asset.size;
+}
+
+export async function* audioChunks(id: string, start: number, endExclusive: number) {
+  for (let offset = start; offset < endExclusive; offset += chunkSize) {
+    const length = Math.min(chunkSize, endExclusive - offset);
+    const [part] = await prisma.$queryRaw<{ bytes: Uint8Array }[]>`
+      SELECT substring(audio FROM ${offset + 1}::int FOR ${length}::int) AS bytes
+      FROM radio_assets WHERE id = ${id}`;
+    if (part?.bytes.byteLength !== length) throw new Error("Unvollständige Audiodatei");
+    yield part.bytes;
+  }
+}
+
+async function ensureFile(id: string) {
   const path = join(cacheDir, `${id}.mp3`);
-  try { await readFile(path); return path; } catch {}
-  const asset = await prisma.radioAsset.findUniqueOrThrow({ where: { id }, select: { audio: true } });
-  await writeFile(path, asset.audio);
-  return path;
+  try {
+    if ((await stat(path)).size > 0) return path;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  await mkdir(cacheDir, { recursive: true });
+  const size = await audioSize(id);
+  if (!size) throw new Error("Leere Audiodatei");
+  // Only completed files may be opened by FFmpeg, including across module copies.
+  const temporary = join(cacheDir, `${randomUUID()}.part`);
+  try {
+    await writeFile(temporary, audioChunks(id, 0, size), { flag: "wx" });
+    await rename(temporary, path);
+    return path;
+  } finally { await rm(temporary, { force: true }); }
+}
+
+export function assetFile(id: string) {
+  const pending = pendingFiles.get(id);
+  if (pending) return pending;
+  const work = ensureFile(id).finally(() => pendingFiles.delete(id));
+  pendingFiles.set(id, work);
+  return work;
 }
 
 export async function withJob(key: string, work: () => Promise<void>) {
@@ -84,5 +125,5 @@ export async function pruneCache() {
   const assets = await prisma.radioAsset.findMany({ select: { id: true } });
   const keep = new Set(assets.map(a => `${a.id}.mp3`));
   const files = await readdir(cacheDir).catch(() => [] as string[]);
-  await Promise.all(files.filter(f => !keep.has(f)).map(f => rm(join(cacheDir, f), { force: true })));
+  await Promise.all(files.filter(f => f.endsWith(".mp3") && !keep.has(f)).map(f => rm(join(cacheDir, f), { force: true })));
 }

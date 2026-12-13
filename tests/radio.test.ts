@@ -259,13 +259,14 @@ test("daily schedule has Turkish at 07/21 and German every hour 08–20", () => 
 import { audioResponse } from "../src/lib/radio/audio-range";
 test("archived audio supports bounded byte ranges and rejects invalid seeks", async () => {
   const bytes = new Uint8Array([0, 1, 2, 3, 4]);
+  const read = (start: number, end: number) => bytes.slice(start, end);
   for (const [range, expected, contentRange] of [["bytes=1-3", [1, 2, 3], "bytes 1-3/5"], ["bytes=3-", [3, 4], "bytes 3-4/5"], ["bytes=-2", [3, 4], "bytes 3-4/5"], ["bytes=3-99", [3, 4], "bytes 3-4/5"]] as const) {
-    const r = audioResponse(bytes, range);
+    const r = audioResponse(bytes.length, range, read);
     assert.equal(r.status, 206); assert.equal(r.headers.get("content-range"), contentRange);
     assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], expected);
   }
-  for (const range of ["bytes=9-", "bytes=4-2", "bytes=-0", "bytes=", "bytes=0-1,3-4"]) assert.equal(audioResponse(bytes, range).status, 416);
-  assert.equal(audioResponse(bytes, null).status, 200);
+  for (const range of ["bytes=9-", "bytes=4-2", "bytes=-0", "bytes=", "bytes=0-1,3-4"]) assert.equal(audioResponse(bytes.length, range, () => assert.fail("invalid range must not load audio")).status, 416);
+  assert.equal(audioResponse(bytes.length, null, read).status, 200);
 });
 
 import { speechText } from "../src/lib/radio/pronunciation";

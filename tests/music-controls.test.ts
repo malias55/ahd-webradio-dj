@@ -26,7 +26,8 @@ test("direct play is one-off, rejects concurrent commands and resumes the update
   const played: string[] = [];
   let loads = 0;
   stub(prisma.radioAsset, "findUnique", async ({ where }: any) => { loads++; return where.id === manualId ? manual : null; });
-  stub(prisma.radioAsset, "findUniqueOrThrow", async ({ where }: any) => where.id === manualId ? manual : automatic);
+  stub(prisma, "$queryRaw", async (_sql, ...args) =>
+    args.length === 1 ? [{ size: audio.length }] : [{ bytes: audio.subarray(args[0] - 1, args[0] - 1 + args[1]) }]);
   stub(prisma.radioAsset, "findMany", async () => [manual, automatic]);
   stub(prisma.radioPlayback, "findMany", async () => []);
   stub(prisma.radioPlayback, "create", async ({ data }: any) => { played.push(data.assetId); return { id: randomUUID() }; });

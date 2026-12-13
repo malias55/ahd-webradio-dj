@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "dotenv -e .env.local -- tsx watch server.ts",
     "build": "next build --turbopack && tsc -p tsconfig.server.json",
-    "start": "NODE_ENV=production node dist/server.js",
+    "start": "NODE_ENV=production MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 node dist/server.js",
     "prisma:generate": "dotenv -e .env.local -- prisma generate",
     "prisma:push": "dotenv -e .env.local -- prisma db push",
     "prisma:studio": "dotenv -e .env.local -- prisma studio",

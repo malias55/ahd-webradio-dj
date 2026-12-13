@@ -2,26 +2,35 @@ export const RADIO_TIMEZONE = "Europe/Berlin";
 export const NEWS_SCHEDULE = { mode: "daily-editions", weekdays: [1, 2, 3, 4, 5, 6], hours: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], generationHours: { tr: 6, de: 7 }, timezone: RADIO_TIMEZONE } as const;
 export const RADIO_STREAM_PATH = "/api/radio/stream";
 
+// The scheduler calls this several times every 250 ms. Reuse the ICU formatter.
+const berlinClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: RADIO_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
 export function stationTime(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: RADIO_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = berlinClock.formatToParts(date);
   const get = (key: string) => parts.find(p => p.type === key)!.value;
   return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: +get("hour"), minute: +get("minute"), second: +get("second") };
 }
 
 export function radioEnabled() { return process.env.RADIO_ENABLED !== "false"; }
 export function weatherTrafficEnabled() { return process.env.NEWS_WEATHER_TRAFFIC_ENABLED === "true"; }
-export function isHatimHours(date = new Date()) {
-  const { hour } = stationTime(date);
+function inNightWindow(hour: number) {
   return radioEnabled() && (hour >= 22 || hour < 4);
 }
+export function isHatimHours(date = new Date()) { return inNightWindow(stationTime(date).hour); }
+
+let nightEnd: { key: string; timestamp: number } | undefined;
 export function hatimWindowEnd(date = new Date()) {
-  if (!isHatimHours(date)) return null;
   const local = stationTime(date);
+  if (!inNightWindow(local.hour)) return null;
+  const key = local.date + (local.hour < 4 ? "-early" : "-late");
+  if (nightEnd?.key === key) return new Date(nightEnd.timestamp);
   const day = local.hour < 4 ? local.date : stationTime(stationDayBounds(local.date).end).date;
-  return stationHour(day, 4);
+  const end = stationHour(day, 4);
+  nightEnd = { key, timestamp: end.getTime() };
+  return end;
 }
 export function newsAllowedOn(date = new Date()) {
   // Derive the weekday from the station's calendar date, independent of the

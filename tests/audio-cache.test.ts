@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { prisma } from "../src/lib/prisma";
+import { assetFile, audioChunks } from "../src/lib/radio/store";
+
+test("concurrent listeners share one bounded download, retries never see a partial MP3", async t => {
+  const id = randomUUID();
+  const file = join(tmpdir(), "ahd-radio-cache", id + ".mp3");
+  t.after(() => rm(file, { force: true }));
+  const audio = Buffer.alloc(1100003);
+  for (let i = 0; i < audio.length; i++) audio[i] = i % 251;
+  let fail = true;
+  const reads: number[] = [];
+  const original = prisma.$queryRaw;
+  t.after(() => { prisma.$queryRaw = original; });
+  Object.assign(prisma, { $queryRaw: async (_sql: TemplateStringsArray, ...args: unknown[]) => {
+    if (args.length === 1) return [{ size: audio.length }];
+    const [position, length, assetId] = args as [number, number, string];
+    assert.equal(assetId, id);
+    reads.push(length);
+    if (position > 1 && fail) return [];
+    return [{ bytes: audio.subarray(position - 1, position - 1 + length) }];
+  } });
+  await assert.rejects(assetFile(id), /Unvollständige/);
+  await assert.rejects(stat(file), { code: "ENOENT" });
+  fail = false;
+  reads.length = 0;
+  assert.deepEqual(await Promise.all([assetFile(id), assetFile(id)]), [file, file]);
+  assert.deepEqual(await readFile(file), audio);
+  assert.equal(await assetFile(id), file);
+  assert.equal(reads.reduce((sum, size) => sum + size, 0), audio.length);
+  assert.ok(Math.max(...reads) <= 512 * 1024);
+  reads.length = 0;
+  const parts = [];
+  for await (const part of audioChunks(id, 748, 776)) parts.push(part);
+  assert.deepEqual(Buffer.concat(parts), audio.subarray(748, 776));
+  assert.deepEqual(reads, [28]);
+});

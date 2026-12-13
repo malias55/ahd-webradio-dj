@@ -122,7 +122,7 @@ export async function generateMusic() {
       if (await prisma.radioAsset.findUnique({ where: { key }, select: { id: true } })) return;
       const raw = await composeMusic(`${style.prompt} ${QUIET_MUSIC_PROMPT}`, 180);
       const audio = await normalizeMusic(raw, 240);
-      await prisma.radioAsset.create({ data: { key, kind: "music", title: `${style.title} ${batch + 1}`, ...audio, metadata: { prompt: `${style.prompt} ${QUIET_MUSIC_PROMPT}`, generated: true } } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "music", title: `${style.title} ${batch + 1}`, ...audio, metadata: { prompt: `${style.prompt} ${QUIET_MUSIC_PROMPT}`, generated: true } } });
     });
   }
 }

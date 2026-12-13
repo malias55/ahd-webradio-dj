@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     try {
       const audio = await normalizeAudio(Buffer.from(await file.arrayBuffer()));
       const title = String(form.get("title") || file.name).slice(0, 100);
-      await prisma.radioAsset.create({ data: { key: `import:${randomUUID()}`, kind: "music", title, ...audio, metadata: { imported: true } } });
+      await prisma.radioAsset.create({ select: { id: true }, data: { key: `import:${randomUUID()}`, kind: "music", title, ...audio, metadata: { imported: true } } });
       return NextResponse.json({ ok: true });
     } catch { return NextResponse.json({ error: "Audiodatei konnte nicht verarbeitet werden" }, { status: 422 }); }
   }

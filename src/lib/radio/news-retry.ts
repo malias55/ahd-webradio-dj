@@ -51,7 +51,7 @@ export async function retryGermanNews(now = new Date()) {
     // slots keep their own keys and refresh service data again near airtime.
     const service = weatherTrafficEnabled() ? await collectHourlyService(slot, slot) : undefined;
     const rendered = await renderGermanHourly(slot, main, false, slot, service);
-    await prisma.radioAsset.create({ data: { key, kind: "news", title: "Nachrichten · Elias & Susanne · Neu erstellt", slot, ...rendered, metadata: { ...rendered.metadata, manualRecovery: true } } });
+    await prisma.radioAsset.create({ select: { id: true }, data: { key, kind: "news", title: "Nachrichten · Elias & Susanne · Neu erstellt", slot, ...rendered, metadata: { ...rendered.metadata, manualRecovery: true } } });
   });
   return germanNewsRetryStatus();
 }

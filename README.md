@@ -77,6 +77,12 @@ Eine bestätigte Sitzung wird zehn Sekunden lang wiederverwendet (`SESSION_CACHE
 
 Die lokale `users`-Tabelle dient nur noch den bestehenden Radio-Rollen und Anzeigenamen. Neue DMS-Benutzer erhalten `user`; bestehende Radio-Administratoren behalten `admin`. `mali@autohaus-doerrschuck.de` und `info@autohaus-doerrschuck.de` sind Administratoren. Diese Rollen umgehen die DMS-Prüfung nicht. `radio.doerrschuck.de` muss in den zentralen Listen für vertrauenswürdige Anwendungen und Login-Rückleitungen stehen. `SKIP_AUTH` wird in Produktion auch im Request-Proxy ignoriert.
 
+## Speicherverbrauch des Senders
+
+Die Audio-ID bezeichnet eine unveränderliche Aufnahme. Beim ersten Abspielen liest der Sender die MP3 aus PostgreSQL in Blöcken von höchstens 512 KiB. Erst nach vollständigem Schreiben erscheint die fertige Datei im lokalen Cache. Weitere Wiedergaben prüfen die Dateigröße und geben den Pfad direkt an FFmpeg weiter. Die Archivvorschau liest nur den angeforderten Bytebereich und streamt ihn mit Rückstaukontrolle. Der Produktionsstart begrenzt die Speicherarenen von glibc und erlaubt die frühere Rückgabe freier Speicherbereiche. Es gibt kein neues hartes RAM-Limit.
+
+Für aussagekräftige Vergleiche unter Railway den Speicherverbrauch von `ahd-dj` einschließlich des Dateicaches nach vollständiger Musikrotation, Nachrichtenproduktion und Nachtprogramm messen. Den Verbrauch von PostgreSQL separat betrachten.
+
 ## Entwicklung und Prüfung
 
 Für das eingebaute Radio verwendet der Lautsprecher-Modus eine einzige angemeldete Verbindung zu `/api/zones/:id/speaker-stream`. Der Server wechselt Musik, manuelle Nachrichten, Hatim, Tab-Audio und Durchsagen, ohne die Audio-URL auf dem Handy zu ändern. Quellenwechsel benötigen dadurch keine Hintergrund-Timer des Handys. Ein gemeinsamer Router je aktiver Zone reicht vollständige MP3-Frames unverändert weiter, mit kleinem Jitterpuffer und begrenztem Speicher. Nur gleichzeitig laufende Durchsagen werden gemischt. Quellenausfälle und Sendepausen liefern echte Stille auf derselben Verbindung; der Server verbindet fehlende oder hängende Quellen mit begrenzten Wiederholungen neu. Langsame Empfänger bremsen andere Empfänger nicht aus. Nach dem letzten Empfänger werden Quellen und Timer freigegeben. Der Quellenstatus zeigt Warten/Puffern/Wiederverbinden auch dann an, wenn die Verbindung noch Stille überträgt. Eigene externe Stream-URLs behalten den bisherigen direkten Wiedergabeweg.

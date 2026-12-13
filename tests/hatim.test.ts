@@ -168,3 +168,11 @@ test("a late download cannot start playback after shutdown or after 04:00", asyn
     assert.equal(f.processes.length, 0); await player.stop();
   }
 });
+
+test("morning and evening of the same Berlin day have different cutoffs", () => {
+  const morning = stationHour("2026-12-13", 3);
+  const evening = stationHour("2026-12-13", 22);
+  assert.deepEqual(hatimWindowEnd(morning), stationHour("2026-12-13", 4));
+  assert.deepEqual(hatimWindowEnd(evening), stationHour("2026-12-14", 4));
+  assert.deepEqual(hatimWindowEnd(morning), stationHour("2026-12-13", 4));
+});
